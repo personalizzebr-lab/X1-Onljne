@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dominó x1</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef1f8;--ink:#14204a;--mesa:#2346b8;--mesa-ink:#fff;--card:#fff;--acao:#c4321f;--osso:#fbf6e6;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0c1226;--ink:#e8ecfa;--mesa:#1b347f;--card:#18213f}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c1226;--ink:#e8ecfa;--mesa:#1b347f;--card:#18213f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:16px}
+h1{font-size:2rem;margin:0 0 4px}
+p{margin:8px 0}
+input,button{font:inherit;border-radius:10px;padding:12px 14px}
+input{width:100%;margin:6px 0;border:2px solid var(--mesa);background:var(--card);color:var(--ink)}
+button{border:0;background:var(--acao);color:#fff;font-weight:700;margin:4px 4px 4px 0}
+button.sec{background:var(--card);color:var(--ink);border:2px solid var(--mesa)}
+button:disabled{opacity:.45}
+.placar{display:flex;justify-content:space-between;gap:8px;background:var(--card);border-radius:10px;padding:10px 12px}
+.mesa{background:var(--mesa);color:var(--mesa-ink);border-radius:16px;min-height:170px;padding:12px;margin:12px 0;display:flex;flex-wrap:wrap;gap:4px;align-content:center;justify-content:center}
+.mao{display:flex;flex-wrap:wrap;gap:8px}
+.peca{display:inline-flex;background:var(--osso);border-radius:6px;padding:2px;margin:0;border:2px solid transparent;box-shadow:0 2px 0 #0005}
+button.peca{background:var(--osso);flex-direction:column;opacity:1}
+button.peca:disabled{opacity:.4}
+button.peca.sel{border-color:var(--acao);transform:translateY(-6px)}
+.meia{display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);width:22px;height:22px;padding:1px}
+button .meia{width:36px;height:36px;padding:3px}
+.meia i{width:5px;height:5px;border-radius:50%;place-self:center}
+button .meia i{width:7px;height:7px}
+.meia i.on{background:#14204a}
+.meia+.meia{border-left:2px solid #14204a55}
+button .meia+.meia{border-left:0;border-top:2px solid #14204a55}
+#aviso{color:var(--acao);font-weight:700}
+</style>
+</head>
+<body>
+<main>
+<h1>Dominó x1</h1>
+<p>Fichas fictícias, sem dinheiro de verdade.</p>
+<p id="aviso" role="status">Conectando…</p>
+<div id="tela"></div>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script src="config.js"></script>
+<script>
+const ENTRADA=10,TAXA=2,PREMIO=2*ENTRADA-TAXA;
+let db,sala=null,cod="",parar=null,sel=null,ocupado=false;
+const $=id=>document.getElementById(id);
+const guarda=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
+const eu=guarda("dom-id")||Math.random().toString(36).slice(2);guarda("dom-id",eu);
+const aviso=t=>$("aviso").textContent=t||"";
+function el(tag,txt,pai,cls){const e=document.createElement(tag);if(txt)e.textContent=txt;if(cls)e.className=cls;(pai||$("tela")).appendChild(e);return e}
+function botao(txt,fn,pai,cls){const b=el("button",txt,pai,cls);b.onclick=fn;return b}
+const PONTOS=[[],[4],[0,8],[0,4,8],[0,2,6,8],[0,2,4,6,8],[0,2,3,5,6,8]];
+function peca(t,pai,tag){const p=el(tag||"span","",pai,"peca");p.setAttribute("aria-label",t[0]+" e "+t[1]);
+ for(const n of t){const m=el("span","",p,"meia");for(let i=0;i<9;i++)el("i","",m,PONTOS[n].includes(i)?"on":"")}return p}
+
+// Peças guardadas como "a-b"
+const ler=s=>s.split("-").map(Number);
+function distribuir(vez){const m=[];for(let a=0;a<7;a++)for(let b=a;b<7;b++)m.push(a+"-"+b);
+ for(let i=m.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[m[i],m[j]]=[m[j],m[i]]}
+ return{m0:m.slice(0,7),m1:m.slice(7,14),monte:m.slice(14),mesa:[],vez,passes:0,fim:false,venc:-1,motivo:""}}
+function lados(t){if(!sala.mesa.length)return["d"];const[a,b]=ler(t),e=ler(sala.mesa[0])[0],d=ler(sala.mesa.at(-1))[1],r=[];
+ if(a===e||b===e)r.push("e");if(a===d||b===d)r.push("d");return r}
+
+async function gravar(dados,novo){if(ocupado)return false;ocupado=true;aviso("");
+ try{const ref=db.doc("salas/"+cod);await(novo?ref.set(dados):ref.update(dados));return true}
+ catch(e){aviso("Não deu para salvar. Confira a internet e as regras do Firestore.");return false}
+ finally{ocupado=false}}
+function encerrar(d,venc,motivo){d.fim=true;d.venc=venc;d.motivo=motivo;
+ if(venc<0){d.s0=sala.s0+ENTRADA;d.s1=sala.s1+ENTRADA}
+ else{d["s"+venc]=sala["s"+venc]+PREMIO;d.casa=sala.casa+TAXA}}
+function jogar(eu_,t,lado){const mao=sala["m"+eu_].filter(x=>x!==t),mesa=[...sala.mesa];let[a,b]=ler(t);
+ if(mesa.length){if(lado==="e"){if(b!==ler(mesa[0])[0])[a,b]=[b,a];mesa.unshift(a+"-"+b)}
+  else{if(a!==ler(mesa.at(-1))[1])[a,b]=[b,a];mesa.push(a+"-"+b)}}else mesa.push(t);
+ const d={mesa,passes:0,vez:1-eu_};d["m"+eu_]=mao;if(!mao.length)encerrar(d,eu_,"bateu");sel=null;gravar(d)}
+function comprar(i){const monte=[...sala.monte],d={monte};d["m"+i]=[...sala["m"+i],monte.pop()];d.monte=monte;gravar(d)}
+function passar(i){const d={vez:1-i,passes:sala.passes+1};
+ if(d.passes>=2){const s=n=>sala["m"+n].flatMap(ler).reduce((x,y)=>x+y,0),a=s(0),b=s(1);encerrar(d,a===b?-1:a<b?0:1,"jogo trancado: "+a+" x "+b+" pontos")}
+ gravar(d)}
+function revanche(){if(sala.s0<ENTRADA||sala.s1<ENTRADA)return aviso("Os dois precisam ter pelo menos "+ENTRADA+" fichas.");
+ gravar({...distribuir(1-sala.inicio),inicio:1-sala.inicio,s0:sala.s0-ENTRADA,s1:sala.s1-ENTRADA})}
+
+function ouvir(c){cod=c;guarda("dom-sala",c);if(parar)parar();
+ parar=db.doc("salas/"+c).onSnapshot(s=>{if(s.exists){sala=s.data();desenhar()}},()=>aviso("Conexão perdida. Recarregue a página."))}
+const apelido=()=>{const n=$("nome").value.trim().slice(0,14);if(!n)aviso("Escreva seu apelido.");else guarda("dom-nome",n);return n};
+async function criar(){const n=apelido();if(!n)return;cod=Math.random().toString(36).slice(2,7).toUpperCase();
+ if(await gravar({j0:eu,n0:n,j1:"",n1:"",s0:100,s1:100,casa:0,inicio:0,...distribuir(0)},true))ouvir(cod)}
+async function entrar(){const n=apelido(),c=$("cod").value.toUpperCase().replace(/[^A-Z0-9]/g,"");if(!n)return;if(!c)return aviso("Digite o código da sala.");
+ try{const s=await db.doc("salas/"+c).get();if(!s.exists)return aviso("Sala não encontrada.");const x=s.data();cod=c;
+  if(x.j0!==eu&&x.j1!==eu){if(x.j1)return aviso("Essa sala já está cheia.");sala=x;
+   if(!await gravar({j1:eu,n1:n,s0:x.s0-ENTRADA,s1:x.s1-ENTRADA}))return}ouvir(c)}
+ catch(e){aviso("Não foi possível entrar. Tente de novo.")}}
+function sair(){if(parar)parar();parar=null;sala=null;guarda("dom-sala","");inicio()}
+
+function inicio(){$("tela").textContent="";aviso("");
+ const n=el("input");n.id="nome";n.placeholder="Seu apelido";n.value=guarda("dom-nome")||"";
+ botao("Criar sala",criar);el("p","Ou entre na sala de um amigo:");
+ const c=el("input");c.id="cod";c.placeholder="Código da sala";botao("Entrar na sala",entrar,null,"sec")}
+function desenhar(){const i=sala.j0===eu?0:sala.j1===eu?1:-1;if(i<0)return;const o=1-i;$("tela").textContent="";
+ const p=el("div","",null,"placar");el("span",sala["n"+i]+" (você): "+sala["s"+i],p);el("span",(sala["n"+o]||"Adversário")+": "+sala["s"+o],p);
+ el("p","Sala "+cod+". Entrada "+ENTRADA+", prêmio "+PREMIO+", taxa "+TAXA+". Plataforma já ganhou "+sala.casa+".");
+ if(!sala.j1){el("p","Mande o código "+cod+" para o adversário e aguarde.");botao("Sair da sala",sair,null,"sec");return}
+ const minha=sala.vez===i&&!sala.fim,mao=sala["m"+i];
+ el("p",sala.fim?(sala.venc<0?"Empate, entradas devolvidas":sala.venc===i?"Você venceu e recebeu "+PREMIO+" fichas":sala["n"+o]+" venceu")+" ("+sala.motivo+").":minha?"Sua vez.":"Vez de "+sala["n"+o]+".").style.fontWeight=700;
+ const m=el("div","",null,"mesa");sala.mesa.forEach(t=>peca(ler(t),m));if(!sala.mesa.length)el("span","Mesa vazia",m);
+ el("p","Adversário: "+sala["m"+o].length+" peças. Monte: "+sala.monte.length+".");
+ const h=el("div","",null,"mao");let pode=false;
+ mao.forEach(t=>{const l=lados(t),b=peca(ler(t),h,"button");b.disabled=!minha||!l.length;if(l.length)pode=true;if(sel===t&&minha)b.classList.add("sel");
+  b.onclick=()=>{if(l.length===1||sala.mesa.length===0)jogar(i,t,l[0]);else{sel=t;desenhar()}}});
+ const a=el("div");
+ if(minha&&sel&&mao.includes(sel)){botao("Jogar na esquerda",()=>jogar(i,sel,"e"),a);botao("Jogar na direita",()=>jogar(i,sel,"d"),a)}
+ if(minha&&!pode)sala.monte.length?botao("Comprar peça",()=>comprar(i),a):botao("Passar a vez",()=>passar(i),a);
+ if(sala.fim){botao("Jogar de novo por "+ENTRADA+" fichas",revanche,a);botao("Adicionar 50 fichas",()=>gravar({["s"+i]:sala["s"+i]+50}),a,"sec");botao("Sair da sala",sair,a,"sec")}
+ else{const d=botao("Desistir",()=>{if(d.dataset.ok){const x={};encerrar(x,o,"desistência");gravar(x)}else{d.dataset.ok=1;d.textContent="Toque de novo para desistir"}},a,"sec")}}
+
+(async()=>{try{firebase.initializeApp(firebaseConfig);await firebase.auth().signInAnonymously();db=firebase.firestore()}
+ catch(e){return aviso("Não conectou. Confira o config.js e o login anônimo no Firebase. "+(e.code||e.message))}
+ inicio();const c=guarda("dom-sala");if(c)ouvir(c)})();
+</script>
+</body>
+</html>
